@@ -1,0 +1,116 @@
+name: Build ZeroBit Player (Windows)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: 1) Checkout ZeroBit-Player
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 2) Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 3) Setup Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: 4) Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: 5) Flutter pub get
+        run: flutter pub get
+
+      - name: 6) Build ZeroBit-Player (Release)
+        run: flutter build windows --release
+
+      - name: 7) Checkout desktop lyrics component
+        uses: actions/checkout@v4
+        with:
+          repository: Empty-57/zerobit_player_desktop_lyrics
+          ref: master
+          path: _desktop_lyrics_src
+          fetch-depth: 1
+
+      - name: 8) Build desktop lyrics component
+        working-directory: _desktop_lyrics_src
+        continue-on-error: true
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      - name: 9) Fetch BASS DLLs from official portable release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:RUNNER_TEMP\zb_release.zip"
+          curl.exe -L --fail --retry 3 --retry-delay 5 -o $zip "https://github.com/Empty-57/ZeroBit-Player/releases/download/v2.0.0/zerobit_player.zip"
+          if ($LASTEXITCODE -ne 0) { throw "download official release zip failed" }
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\zb_release" -Force
+          $bass = Get-ChildItem "$env:RUNNER_TEMP\zb_release" -Recurse -Directory -Filter 'BASSDLL' | Select-Object -First 1
+          if (-not $bass) { throw "BASSDLL directory not found in official release zip" }
+          $dest = "build\windows\x64\runner\Release\BASSDLL"
+          New-Item -ItemType Directory -Path $dest -Force | Out-Null
+          Copy-Item (Join-Path $bass.FullName '*') $dest -Recurse -Force
+          "BASS DLL count: " + (Get-ChildItem $dest -File).Count
+
+      - name: 10) Assemble desktop_lyrics directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dst = "build\windows\x64\runner\Release\desktop_lyrics"
+          $src = "_desktop_lyrics_src\build\windows\x64\runner\Release"
+          if (Test-Path "$src\*") {
+            New-Item -ItemType Directory -Path $dst -Force | Out-Null
+            Copy-Item "$src\*" $dst -Recurse -Force
+            Write-Host "desktop_lyrics: assembled from freshly built component"
+          }
+          else {
+            $fallback = Get-ChildItem "$env:RUNNER_TEMP\zb_release" -Recurse -Directory -Filter 'desktop_lyrics' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($fallback) {
+              Copy-Item $fallback.FullName $dst -Recurse -Force
+              Write-Host "desktop_lyrics: built output missing, copied from official release as fallback"
+            }
+            else {
+              Write-Warning "desktop_lyrics unavailable: player still works, but floating desktop lyrics will be disabled"
+            }
+          }
+
+      - name: 11) Verify and package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rel = "build\windows\x64\runner\Release"
+          if (-not (Test-Path $rel)) { throw "release output directory missing" }
+          $exe = Get-ChildItem $rel -Filter '*.exe' | Select-Object -First 1
+          if (-not $exe) { throw "no exe found in release output" }
+          if (-not (Test-Path "$rel\BASSDLL")) { throw "BASSDLL is missing, the player would be silent" }
+          "EXE: $($exe.Name)"
+          "BASSDLL files: " + (Get-ChildItem "$rel\BASSDLL" -File).Count
+          if (Test-Path "$rel\desktop_lyrics") { "desktop_lyrics files: " + (Get-ChildItem "$rel\desktop_lyrics" -Recurse -File).Count } else { "desktop_lyrics: not bundled" }
+          $out = "$env:RUNNER_TEMP\ZeroBit-Player-Windows-x64.zip"
+          Compress-Archive -Path "$rel\*" -DestinationPath $out -Force
+          "Package size (MB): " + [math]::Round((Get-Item $out).Length / 1MB, 1)
+
+      - name: 12) Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeroBit-Player-Windows-x64
+          path: ${{ runner.temp }}/ZeroBit-Player-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
