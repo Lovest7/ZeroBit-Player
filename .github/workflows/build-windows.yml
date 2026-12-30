@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 0
 
       - name: 2) Setup Flutter (stable)
-        uses: subosito/flutter-action@v2
+        uses: subito/flutter-action@v2
         with:
           channel: stable
           cache: true
@@ -31,6 +31,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+
+      - name: 4.5) Patch runner for MSVC 14.52 experimental-coroutine error
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = 'windows/runner/CMakeLists.txt'
+          $text = Get-Content -Raw -Path $file
+          $line = 'target_compile_definitions(${BINARY_NAME} PRIVATE "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")'
+          if ($text -notmatch '_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS') {
+            Add-Content -Path $file -Value "`n# MSVC 14.52+: allow C++/WinRT's deprecated <experimental/coroutine> include for now`n$line`n" -Encoding utf8
+          }
+          Select-String -Path $file -Pattern '_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS' | ForEach-Object { $_.Line.Trim() }
 
       - name: 5) Flutter pub get
         run: flutter pub get
