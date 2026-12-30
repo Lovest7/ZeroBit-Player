@@ -16,8 +16,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 2) Setup Flutter (stable)
-        uses: subito/flutter-action@v2
+            - name: 2) Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
