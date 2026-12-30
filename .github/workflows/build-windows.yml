@@ -16,7 +16,7 @@ jobs:
         with:
           fetch-depth: 0
 
-            - name: 2) Setup Flutter (stable)
+      - name: 2) Setup Flutter (stable)
         uses: subosito/flutter-action@v2
         with:
           channel: stable
